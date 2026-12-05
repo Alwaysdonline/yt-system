@@ -1,0 +1,8 @@
+.venv/
+data/
+work/
+logs/
+secrets/
+*.env
+*.token
+__pycache__/
