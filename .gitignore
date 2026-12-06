@@ -6,3 +6,4 @@ secrets/
 *.env
 *.token
 __pycache__/
+kaggle/gpu-out/

@@ -1,0 +1,19 @@
+{
+    "competition_sources":  [
+
+                            ],
+    "id":  "zapper1573/yt-gpu-test",
+    "enable_gpu":  "true",
+    "kernel_type":  "script",
+    "kernel_sources":  [
+
+                       ],
+    "dataset_sources":  [
+
+                        ],
+    "is_private":  "true",
+    "enable_internet":  "false",
+    "language":  "python",
+    "title":  "yt-gpu-test",
+    "code_file":  "gpu_test.py"
+}
