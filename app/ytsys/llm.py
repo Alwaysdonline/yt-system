@@ -5,7 +5,10 @@ import urllib.error
 import urllib.request
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
-DEFAULT_MODEL = "qwen3:4b"
+FAST_MODEL = "qwen3:4b-instruct"
+DEEP_MODEL = "qwen3:4b"
+DEFAULT_MODEL = FAST_MODEL
+KEEP_ALIVE = "30m"
 
 
 class LLMUnavailable(Exception):
@@ -21,20 +24,24 @@ def clean(text):
 
 
 def generate(prompt, system=None, model=DEFAULT_MODEL, temperature=0.7,
-             think=False, timeout=300):
+             think=False, timeout=600, max_tokens=None):
     """Send one prompt to the local Ollama server and return the reply text."""
-    if not think and model.startswith("qwen3"):
+    if not think and model == DEEP_MODEL:
         prompt = prompt + " /no_think"
     messages = []
     if system:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
+    options = {"temperature": temperature}
+    if max_tokens:
+        options["num_predict"] = max_tokens
     body = json.dumps({
         "model": model,
         "messages": messages,
         "stream": False,
         "think": think,
-        "options": {"temperature": temperature},
+        "keep_alive": KEEP_ALIVE,
+        "options": options,
     }).encode("utf-8")
     req = urllib.request.Request(
         OLLAMA_URL, data=body, headers={"Content-Type": "application/json"}
@@ -45,6 +52,30 @@ def generate(prompt, system=None, model=DEFAULT_MODEL, temperature=0.7,
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise LLMUnavailable("local model not reachable: %s" % e) from e
     return clean(data["message"]["content"])
+
+
+def is_json_list(text):
+    """Validator: reply must be a JSON list."""
+    try:
+        return isinstance(json.loads(text), list)
+    except ValueError:
+        return False
+
+
+def ask(prompt, kind="fast", validate=None, **kw):
+    """Run on the fast model; retry once on the deep model if validation fails.
+    kind='deep' goes straight to the thinking model. Returns (text, model_used)."""
+    if kind == "deep":
+        return generate(prompt, model=DEEP_MODEL, think=True, **kw), DEEP_MODEL
+    try:
+        text = generate(prompt, model=FAST_MODEL, **kw)
+        if validate is None or validate(text):
+            return text, FAST_MODEL
+    except LLMUnavailable:
+        raise
+    except Exception:
+        pass
+    return generate(prompt, model=DEEP_MODEL, think=True, **kw), DEEP_MODEL
 
 
 def timed(prompt, **kw):
