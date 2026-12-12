@@ -7,3 +7,4 @@ secrets/
 *.token
 __pycache__/
 kaggle/gpu-out/
+kaggle/*-out*/
