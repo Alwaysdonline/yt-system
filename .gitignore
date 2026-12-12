@@ -8,3 +8,6 @@ secrets/
 __pycache__/
 kaggle/gpu-out/
 kaggle/*-out*/
+node_modules/
+package-lock.json
+kaggle/gpu-test2/
