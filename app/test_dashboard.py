@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as td:
     con.execute("INSERT INTO videos(channel_id,title,format) VALUES(1,'<b>x</b>','short')")
     con.close()
     pause = td / "PAUSE"
-    c = TestClient(create_app(db, pause, td / "backups"))
+    c = TestClient(create_app(db, pause, td / "backups", require_login=False))
 
     for p in PAGES:
         assert c.get(p).status_code == 200, p

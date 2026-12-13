@@ -126,7 +126,7 @@ var cid=null,busy=false;
 function $(id){return document.getElementById(id)}
 function el(tag,cls,text){var n=document.createElement(tag);if(cls){n.className=cls}if(text!==undefined&&text!==null){n.textContent=text}return n}
 function api(method,url,body){
-  var o={method:method,headers:{"Content-Type":"application/json","X-YT":"1"}};
+  var o={method:method,headers:{"Content-Type":"application/json","X-YT":"1","X-CSRF":(document.querySelector('meta[name=csrf]')||{}).content||""}};
   if(body){o.body=JSON.stringify(body)}
   return fetch(url,o).then(function(r){
     return r.json().catch(function(){return {}}).then(function(j){

@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as td:
     migrate(con)
     q.enqueue(con, "script", "write_script")
     con.close()
-    app = create_app(db, td / "PAUSE", td / "b", llm_chat=fake)
+    app = create_app(db, td / "PAUSE", td / "b", llm_chat=fake, require_login=False)
     c = TestClient(app, base_url="http://127.0.0.1")
 
     r = c.get("/ai")

@@ -4,17 +4,27 @@ import shutil
 import urllib.request
 
 import psutil
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
-from . import aipage, llm
+from . import aipage, auth, llm
 from .db import DB_PATH, connect, migrate
 from .llm import LLMUnavailable
-from .ui import chip, grid, layout, panel, section, table, tile
+from .ui import chip, grid, layout, login_form, panel, section, table, tile
 from .worker import PAUSE_FILE
 
 BACKUP_DIR = pathlib.Path(r"C:\yt-backups")
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; "
+        "form-action 'self'; base-uri 'none'"),
+}
 
 
 def _disk_tile(label, path):
@@ -59,7 +69,8 @@ def _chat_rows(con, cid):
 
 
 def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
-               allowed_hosts=("127.0.0.1", "localhost"), llm_chat=None):
+               allowed_hosts=("127.0.0.1", "localhost"), llm_chat=None,
+               require_login=True, cookie_secure=False):
     app = FastAPI(title="YT System")
     pause_file = pathlib.Path(pause_file)
     backup_dir = pathlib.Path(backup_dir)
@@ -82,7 +93,7 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
         nch = rows("SELECT COUNT(*) FROM channels WHERE status='active'")[0][0]
         paused = pause_file.exists()
         summary = ", ".join("%s: %d" % (r[0], r[1]) for r in tasks) or "empty"
-        btn = ("<form method='post' action='/%s'><button class='btn primary'>%s</button></form>"
+        btn = ("<form method='post' action='/%s'><input type='hidden' name='csrf' value='__CSRF__'><button class='btn primary'>%s</button></form>"
                % ("resume" if paused else "pause", "Resume" if paused else "Pause"))
         body = grid(
             tile("Awaiting your approval", vids.get("awaiting_approval", 0), "videos"),
@@ -177,6 +188,76 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
                 "SELECT version, name, applied_at FROM schema_migrations ORDER BY version")])
         return layout("System", body, "/system", refresh=True)
 
+    PUBLIC = {"/login"}
+
+    @app.middleware("http")
+    async def gate(request: Request, call_next):
+        request.state.session = None
+        if require_login:
+            con = connect(db_path)
+            try:
+                request.state.session = auth.validate_session(con, request.cookies.get("yt_session"))
+            finally:
+                con.close()
+            path = request.url.path
+            if request.state.session is None and path not in PUBLIC:
+                if path.startswith("/api/"):
+                    return JSONResponse(status_code=401, content={"detail": "Please log in again."},
+                                        headers={"Cache-Control": "no-store"})
+                return RedirectResponse("/login", status_code=303, headers={"Cache-Control": "no-store"})
+        response = await call_next(request)
+        final = response
+        if response.headers.get("content-type", "").startswith("text/html"):
+            raw = b"".join([chunk async for chunk in response.body_iterator])
+            sess = request.state.session
+            raw = raw.replace(b"__CSRF__", (sess["csrf"] if sess else "").encode("ascii"))
+            final = Response(content=raw, status_code=response.status_code, media_type="text/html")
+            for k, v in response.raw_headers:
+                if k.lower() not in (b"content-length", b"content-type"):
+                    final.raw_headers.append((k, v))
+        for k, v in SECURITY_HEADERS.items():
+            final.headers[k] = v
+        return final
+
+    def need_csrf(request, supplied):
+        if require_login and not auth.check_csrf(request.state.session, supplied):
+            raise HTTPException(status_code=403, detail="Invalid request token.")
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_get(request: Request):
+        if request.state.session:
+            return RedirectResponse("/", status_code=303)
+        return login_form()
+
+    @app.post("/login")
+    def login_post(request: Request, username: str = Form(""), password: str = Form("")):
+        con = connect(db_path)
+        try:
+            auth.cleanup(con)
+            res = auth.login(con, username, password)
+        finally:
+            con.close()
+        if not res["ok"]:
+            if res["reason"] == "locked":
+                return login_form("Too many failed attempts. Try again in %d minutes." % auth.LOCK_MINUTES, 429)
+            return login_form("Wrong username or password.", 401)
+        resp = RedirectResponse("/", status_code=303)
+        resp.set_cookie("yt_session", res["token"], max_age=auth.SESSION_HOURS * 3600,
+                        httponly=True, samesite="strict", secure=cookie_secure, path="/")
+        return resp
+
+    @app.post("/logout")
+    def logout_post(request: Request, csrf: str = Form("")):
+        need_csrf(request, csrf)
+        con = connect(db_path)
+        try:
+            auth.logout(con, request.cookies.get("yt_session"))
+        finally:
+            con.close()
+        resp = RedirectResponse("/login", status_code=303)
+        resp.delete_cookie("yt_session", path="/")
+        return resp
+
     chat_fn = llm_chat or llm.chat_stats
 
     def guard(request: Request):
@@ -185,6 +266,8 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
             raise HTTPException(status_code=403, detail="This address is not allowed.")
         if request.method != "GET" and request.headers.get("x-yt") != "1":
             raise HTTPException(status_code=403, detail="Missing request header.")
+        if request.method != "GET":
+            need_csrf(request, request.headers.get("x-csrf"))
 
     @app.get("/ai", response_class=HTMLResponse, dependencies=[Depends(guard)])
     def ai_page():
@@ -293,13 +376,15 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
         return {"conversation_id": cid, "assistant": reply}
 
     @app.post("/pause")
-    def pause():
+    def pause(request: Request, csrf: str = Form("")):
+        need_csrf(request, csrf)
         pause_file.parent.mkdir(parents=True, exist_ok=True)
         pause_file.write_text("")
         return RedirectResponse("/", status_code=303)
 
     @app.post("/resume")
-    def resume():
+    def resume(request: Request, csrf: str = Form("")):
+        need_csrf(request, csrf)
         if pause_file.exists():
             pause_file.unlink()
         return RedirectResponse("/", status_code=303)

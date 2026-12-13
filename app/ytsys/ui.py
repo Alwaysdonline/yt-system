@@ -18,6 +18,7 @@ ICONS = {
 }
 HAMBURGER = '<path d="M4 7h16M4 12h16M4 17h16"/>'
 MOON = '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/>'
+LOGOUT = '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/>'
 
 OK = {"done", "published", "active", "up", "approved", "complete"}
 WAIT = {"pending", "queued", "running", "uploading", "awaiting_approval", "scheduled",
@@ -207,6 +208,7 @@ ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="__CSRF__">
 @@REFRESH@@<title>@@TITLE@@ - YT System</title>
 <link rel="icon" href="@@ICON@@">
 <script>@@HEADJS@@</script>
@@ -219,7 +221,8 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <div class="tools"><button id="themebtn" type="button" class="tool-btn" aria-label="Switch theme" title="Switch theme">@@MOON@@<span class="lbl">Switch theme</span></button>
 <label class="fontctl">Type style<select id="fontsel"><option value="modern">Modern</option>
 <option value="rounded">Rounded</option><option value="serif">Serif headings</option>
-<option value="technical">Technical</option></select></label></div></nav>
+<option value="technical">Technical</option></select></label>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="__CSRF__"><button type="submit" class="tool-btn" aria-label="Log out" title="Log out">@@LOGOUT@@<span class="lbl">Log out</span></button></form></div></nav>
 <main class="main"><h1 class="page-title">@@TITLE@@</h1>@@BODY@@</main></div>
 <script>@@TAILJS@@</script></body></html>"""
 
@@ -234,6 +237,43 @@ def layout(title, body, active, refresh=False):
             .replace("@@TITLE@@", e(title)).replace("@@ICON@@", ICON)
             .replace("@@HEADJS@@", HEAD_JS).replace("@@CSS@@", CSS)
             .replace("@@HAMB@@", svg(HAMBURGER)).replace("@@MOON@@", svg(MOON))
+            .replace("@@LOGOUT@@", svg(LOGOUT))
             .replace("@@NAV@@", links).replace("@@TAILJS@@", TAIL_JS)
             .replace("@@BODY@@", body))
     return HTMLResponse(page)
+
+
+BARE_CSS = """
+body.bare{display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px}
+.login{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:24px}
+.login h1{font-size:22px;margin:0 0 4px}
+.login p{color:var(--muted);margin:0 0 18px;font-size:14px}
+.login label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
+.login input{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:44px}
+.login .btn{width:100%;margin-top:18px}
+.login .err{background:var(--bad-soft);color:var(--bad);padding:8px 10px;border-radius:8px;margin-bottom:8px;font-size:14px}
+"""
+
+BARE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@ - YT System</title><link rel="icon" href="@@ICON@@">
+<script>@@HEADJS@@</script><style>@@CSS@@</style></head><body class="bare">@@BODY@@</body></html>"""
+
+
+def bare(title, body, status=200):
+    page = (BARE.replace("@@TITLE@@", e(title)).replace("@@ICON@@", ICON)
+            .replace("@@HEADJS@@", HEAD_JS).replace("@@CSS@@", CSS + BARE_CSS)
+            .replace("@@BODY@@", body))
+    return HTMLResponse(page, status_code=status)
+
+
+def login_form(error="", status=200):
+    err = ('<div class="err" role="alert">%s</div>' % e(error)) if error else ""
+    body = ('<form class="login" method="post" action="/login"><h1>YT System</h1>'
+            '<p>Sign in to continue.</p>' + err +
+            '<label for="u">Username</label><input id="u" name="username" autocomplete="username" '
+            'autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus>'
+            '<label for="p">Password</label><input id="p" name="password" type="password" '
+            'autocomplete="current-password" required>'
+            '<button class="btn primary" type="submit">Sign in</button></form>')
+    return bare("Sign in", body, status)
