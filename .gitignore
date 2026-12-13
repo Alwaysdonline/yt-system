@@ -11,3 +11,4 @@ kaggle/*-out*/
 node_modules/
 package-lock.json
 kaggle/gpu-test2/
+app/*.patch
