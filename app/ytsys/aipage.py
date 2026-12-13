@@ -122,7 +122,7 @@ CSS = """
 """
 
 JS = '''(function(){
-var cid=null,busy=false;
+var cid=null,lastRole=null,sending=false,waitBase=0,waitAt=0;
 function $(id){return document.getElementById(id)}
 function el(tag,cls,text){var n=document.createElement(tag);if(cls){n.className=cls}if(text!==undefined&&text!==null){n.textContent=text}return n}
 function api(method,url,body){
@@ -130,10 +130,11 @@ function api(method,url,body){
   if(body){o.body=JSON.stringify(body)}
   return fetch(url,o).then(function(r){
     return r.json().catch(function(){return {}}).then(function(j){
-      if(!r.ok){var er=new Error((typeof j.detail==="string"&&j.detail)||("Request failed ("+r.status+")"));er.data=j;throw er}
+      if(!r.ok){throw new Error((typeof j.detail==="string"&&j.detail)||("Request failed ("+r.status+")"))}
       return j})})}
 function stat(label,value){var s=el("span","st");s.appendChild(el("span","k",label+" "));s.appendChild(el("span","v",String(value)));return s}
 function addMsg(m){
+  lastRole=m.role;
   var box=el("div","msg "+m.role);
   box.appendChild(el("div","body",m.content));
   if(m.role==="assistant"&&m.model){
@@ -148,34 +149,53 @@ function addMsg(m){
     box.appendChild(st)}
   $("msgs").appendChild(box);$("msgs").scrollTop=$("msgs").scrollHeight;return box}
 function setStatus(t,bad){var s=$("status");s.textContent=t||"";s.className="ai-status"+(bad?" bad":"")}
+function remember(){try{if(cid){localStorage.setItem("yt-conv",String(cid))}else{localStorage.removeItem("yt-conv")}}catch(e){}}
+function setBusy(b){$("sendbtn").disabled=b||sending}
+function renderWait(){var w=$("waitbox");if(w){w.firstChild.textContent="Thinking... "+Math.round(waitBase+(Date.now()-waitAt)/1000)+" s"}}
+function showWait(elapsed){
+  waitBase=elapsed;waitAt=Date.now();
+  if(!$("waitbox")){var w=el("div","msg assistant pending");w.id="waitbox";w.appendChild(el("div","body",""));$("msgs").appendChild(w);$("msgs").scrollTop=$("msgs").scrollHeight}
+  renderWait()}
+function hideWait(){var w=$("waitbox");if(w){w.remove()}}
 function loadList(sel){
   return api("GET","/api/chat/conversations").then(function(j){
     var s=$("convsel");while(s.options.length>1){s.remove(1)}
     j.conversations.forEach(function(c){var o=document.createElement("option");o.value=c.id;o.textContent=c.title+" ("+c.updated_at.slice(0,16)+" UTC)";s.appendChild(o)});
-    s.value=sel?String(sel):""})}
+    s.value=sel?String(sel):"";return j.conversations})}
+function showMessages(id){
+  return api("GET","/api/chat/"+id).then(function(j){$("msgs").textContent="";lastRole=null;j.messages.forEach(addMsg)})}
+function poll(){
+  if(!cid||document.hidden){return Promise.resolve()}
+  var asked=cid;
+  return api("GET","/api/chat/"+asked+"/status").then(function(j){
+    if(asked!==cid){return}
+    var jb=j.job;
+    if(jb&&jb.status==="running"){setBusy(true);showWait(jb.elapsed);return}
+    var wasWaiting=!!$("waitbox");
+    hideWait();setBusy(false);
+    var after=wasWaiting?showMessages(asked):Promise.resolve();
+    return after.then(function(){
+      if(jb&&jb.status!=="done"&&lastRole==="user"){setStatus(jb.error||"The reply did not finish.",true)}
+      else if(wasWaiting){setStatus("")}})
+  }).catch(function(){})}
 function openConv(id){
-  $("msgs").textContent="";setStatus("");
-  if(!id){cid=null;return Promise.resolve()}
-  return api("GET","/api/chat/"+id).then(function(j){cid=id;j.messages.forEach(addMsg)})}
+  hideWait();setStatus("");cid=id||null;remember();
+  if(!cid){$("msgs").textContent="";lastRole=null;setBusy(false);return Promise.resolve()}
+  return showMessages(cid).then(poll)}
 function send(){
-  if(busy){return}
+  if(sending){return}
   var t=$("msg").value.trim();if(!t){return}
   var kind=document.querySelector('input[name="kind"]:checked').value;
-  busy=true;$("sendbtn").disabled=true;setStatus("");
-  addMsg({role:"user",content:t});$("msg").value="";
-  var wait=el("div","msg assistant pending");var wb=el("div","body","Thinking...");wait.appendChild(wb);$("msgs").appendChild(wait);
-  $("msgs").scrollTop=$("msgs").scrollHeight;
-  var t0=Date.now();var tick=setInterval(function(){wb.textContent="Thinking... "+Math.round((Date.now()-t0)/1000)+" s"},1000);
+  sending=true;$("sendbtn").disabled=true;setStatus("");
   api("POST","/api/chat",{conversation_id:cid,message:t,model:kind}).then(function(j){
-    clearInterval(tick);wait.remove();cid=j.conversation_id;addMsg(j.assistant);return loadList(cid)
-  }).catch(function(err){
-    clearInterval(tick);wait.remove();setStatus(err.message,true);
-    if(err.data&&err.data.conversation_id){cid=err.data.conversation_id;return loadList(cid)}
-  }).then(function(){busy=false;$("sendbtn").disabled=false;$("msg").focus()})}
+    addMsg({role:"user",content:t});$("msg").value="";
+    cid=j.conversation_id;remember();showWait(0);setBusy(true);
+    return loadList(cid)
+  }).catch(function(err){setStatus(err.message,true)}).then(function(){sending=false;return poll()})}
 $("delbtn").onclick=function(){
   if(!cid){return}
   if(!confirm("Delete this conversation? This cannot be undone.")){return}
-  api("DELETE","/api/chat/"+cid).then(function(){cid=null;$("msgs").textContent="";return loadList(null)}).catch(function(err){setStatus(err.message,true)})};
+  api("DELETE","/api/chat/"+cid).then(function(){cid=null;remember();$("msgs").textContent="";hideWait();setBusy(false);return loadList(null)}).catch(function(err){setStatus(err.message,true)})};
 $("convsel").onchange=function(){var v=$("convsel").value;openConv(v?parseInt(v,10):null).catch(function(err){setStatus(err.message,true)})};
 $("sendbtn").onclick=send;
 $("msg").addEventListener("keydown",function(ev){if(ev.key==="Enter"&&!ev.shiftKey){ev.preventDefault();send()}});
@@ -186,6 +206,11 @@ function renderAct(rows){
     b.appendChild(tr)});
   $("actempty").style.display=rows.length?"none":"block";$("act").style.display=rows.length?"":"none"}
 function pollAct(){if(document.hidden){return}api("GET","/api/activity").then(function(j){renderAct(j.events)}).catch(function(){})}
+setInterval(renderWait,1000);
+setInterval(poll,2000);
 setInterval(pollAct,10000);
-loadList(null).catch(function(err){setStatus(err.message,true)});
+loadList(null).then(function(list){
+  var saved=null;try{saved=parseInt(localStorage.getItem("yt-conv"),10)}catch(e){}
+  if(saved&&list.some(function(c){return c.id===saved})){$("convsel").value=String(saved);return openConv(saved)}
+}).catch(function(err){setStatus(err.message,true)});
 })();'''

@@ -77,7 +77,13 @@ with tempfile.TemporaryDirectory() as td:
     assert c.post("/api/chat", json=body, headers=H).status_code == 403
     assert c.post("/api/chat", json=body, headers={**H, "X-CSRF": "forged"}).status_code == 403
     r = c.post("/api/chat", json=body, headers={**H, "X-CSRF": tok})
-    assert r.status_code == 200 and r.json()["assistant"]["content"] == "ok"
+    assert r.status_code == 200 and "job_id" in r.json()
+    import time
+    for _ in range(100):
+        job = c.get("/api/chat/%d/status" % r.json()["conversation_id"], headers=H).json()["job"]
+        if job and job["status"] != "running":
+            break
+        time.sleep(0.05)
     assert c.get("/ai").status_code == 200
     print("5 ok: chat needs the login and the token")
 

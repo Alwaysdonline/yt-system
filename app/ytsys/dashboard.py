@@ -1,6 +1,8 @@
 import json
 import pathlib
 import shutil
+import sqlite3
+import threading
 import urllib.request
 
 import psutil
@@ -76,6 +78,9 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
     backup_dir = pathlib.Path(backup_dir)
     boot = connect(db_path)
     migrate(boot)
+    boot.execute(
+        "UPDATE chat_jobs SET status='interrupted', finished_at=datetime('now'), "
+        "error='The server restarted before the reply finished.' WHERE status='running'")
     boot.close()
 
     def rows(sql, params=()):
@@ -320,9 +325,52 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
     def api_chat_delete(cid: int):
         con = connect(db_path)
         try:
+            if con.execute("SELECT 1 FROM chat_jobs WHERE conversation_id=? AND status='running'",
+                           (cid,)).fetchone():
+                raise HTTPException(status_code=409, detail="Wait for the reply to finish before deleting.")
             if con.execute("DELETE FROM chat_conversations WHERE id=?", (cid,)).rowcount == 0:
                 raise HTTPException(status_code=404, detail="Conversation not found.")
             return {"deleted": cid}
+        finally:
+            con.close()
+
+    @app.get("/api/chat/{cid}/status", dependencies=[Depends(guard)])
+    def api_chat_status(cid: int):
+        con = connect(db_path)
+        try:
+            row = con.execute(
+                "SELECT id, status, error, model_kind, "
+                "CAST(strftime('%s','now') AS INTEGER) - CAST(strftime('%s', started_at) AS INTEGER) AS elapsed "
+                "FROM chat_jobs WHERE conversation_id=? ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
+            busy = con.execute("SELECT conversation_id FROM chat_jobs WHERE status='running' LIMIT 1").fetchone()
+            return {"job": dict(row) if row else None,
+                    "busy_conversation": busy[0] if busy else None}
+        finally:
+            con.close()
+
+    def run_chat_job(job_id, cid, messages, kind):
+        status, err = "done", None
+        try:
+            res = chat_fn(messages, kind=kind)
+            con = connect(db_path)
+            try:
+                con.execute(
+                    "INSERT INTO chat_messages(conversation_id, role, content, model, prompt_tokens, "
+                    "gen_tokens, tokens_per_s, load_s, total_s, num_ctx) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (cid, "assistant", res["text"], res["model"], res["prompt_tokens"],
+                     res["gen_tokens"], res["tokens_per_s"], res["load_s"], res["total_s"],
+                     res["num_ctx"]))
+                con.execute("UPDATE chat_conversations SET updated_at=datetime('now') WHERE id=?", (cid,))
+            finally:
+                con.close()
+        except LLMUnavailable as e:
+            status, err = "failed", str(e)
+        except Exception as e:
+            status, err = "failed", "The model returned an error: %s" % str(e)[:200]
+        con = connect(db_path)
+        try:
+            con.execute("UPDATE chat_jobs SET status=?, error=?, finished_at=datetime('now') WHERE id=?",
+                        (status, err, job_id))
         finally:
             con.close()
 
@@ -337,43 +385,39 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
             raise HTTPException(status_code=400, detail="Unknown model choice.")
         con = connect(db_path)
         try:
-            cid = body.conversation_id
-            if cid is None:
-                cid = con.execute("INSERT INTO chat_conversations(title) VALUES(?)",
-                                  (text[:40],)).lastrowid
-            elif not con.execute("SELECT 1 FROM chat_conversations WHERE id=?", (cid,)).fetchone():
-                raise HTTPException(status_code=404, detail="Conversation not found.")
-            con.execute("INSERT INTO chat_messages(conversation_id, role, content) VALUES(?,?,?)",
-                        (cid, "user", text))
-            hist = con.execute(
-                "SELECT role, content FROM chat_messages WHERE conversation_id=? "
-                "ORDER BY id DESC LIMIT 20", (cid,)).fetchall()
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                con.execute(
+                    "UPDATE chat_jobs SET status='failed', error='Timed out.', finished_at=datetime('now') "
+                    "WHERE status='running' AND started_at < datetime('now', '-30 minutes')")
+                cid = body.conversation_id
+                if cid is None:
+                    cid = con.execute("INSERT INTO chat_conversations(title) VALUES(?)",
+                                      (text[:40],)).lastrowid
+                elif not con.execute("SELECT 1 FROM chat_conversations WHERE id=?", (cid,)).fetchone():
+                    raise HTTPException(status_code=404, detail="Conversation not found.")
+                job_id = con.execute("INSERT INTO chat_jobs(conversation_id, model_kind) VALUES(?,?)",
+                                     (cid, body.model)).lastrowid
+                con.execute("INSERT INTO chat_messages(conversation_id, role, content) VALUES(?,?,?)",
+                            (cid, "user", text))
+                hist = con.execute(
+                    "SELECT role, content FROM chat_messages WHERE conversation_id=? "
+                    "ORDER BY id DESC LIMIT 20", (cid,)).fetchall()
+                con.execute("COMMIT")
+            except sqlite3.IntegrityError:
+                con.execute("ROLLBACK")
+                raise HTTPException(status_code=409,
+                                    detail="The model is busy with another reply. Wait for it to finish.")
+            except Exception:
+                if con.in_transaction:
+                    con.execute("ROLLBACK")
+                raise
         finally:
             con.close()
         messages = [{"role": r[0], "content": r[1]} for r in reversed(hist)]
-        try:
-            res = chat_fn(messages, kind=body.model)
-        except LLMUnavailable as err:
-            return JSONResponse(status_code=503, content={"detail": str(err), "conversation_id": cid})
-        except Exception as err:
-            return JSONResponse(status_code=502, content={
-                "detail": "The model returned an error: %s" % str(err)[:200], "conversation_id": cid})
-        reply = {"role": "assistant", "content": res["text"], "model": res["model"],
-                 "prompt_tokens": res["prompt_tokens"], "gen_tokens": res["gen_tokens"],
-                 "tokens_per_s": res["tokens_per_s"], "load_s": res["load_s"],
-                 "total_s": res["total_s"], "num_ctx": res["num_ctx"]}
-        con = connect(db_path)
-        try:
-            con.execute(
-                "INSERT INTO chat_messages(conversation_id, role, content, model, prompt_tokens, "
-                "gen_tokens, tokens_per_s, load_s, total_s, num_ctx) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (cid, "assistant", reply["content"], reply["model"], reply["prompt_tokens"],
-                 reply["gen_tokens"], reply["tokens_per_s"], reply["load_s"],
-                 reply["total_s"], reply["num_ctx"]))
-            con.execute("UPDATE chat_conversations SET updated_at=datetime('now') WHERE id=?", (cid,))
-        finally:
-            con.close()
-        return {"conversation_id": cid, "assistant": reply}
+        threading.Thread(target=run_chat_job, args=(job_id, cid, messages, body.model),
+                         daemon=True).start()
+        return {"conversation_id": cid, "job_id": job_id}
 
     @app.post("/pause")
     def pause(request: Request, csrf: str = Form("")):
