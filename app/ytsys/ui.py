@@ -6,6 +6,19 @@ NAV = [("/", "Overview"), ("/channels", "Channels"), ("/videos", "Videos"),
        ("/tasks", "Tasks"), ("/publishing", "Publishing"),
        ("/analytics", "Analytics"), ("/ai", "AI"), ("/system", "System")]
 
+ICONS = {
+    "/": '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    "/channels": '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',
+    "/videos": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>',
+    "/tasks": '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M3.5 6l1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',
+    "/publishing": '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/>',
+    "/analytics": '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+    "/ai": '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17v4M17 19h4"/>',
+    "/system": '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+}
+HAMBURGER = '<path d="M4 7h16M4 12h16M4 17h16"/>'
+MOON = '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/>'
+
 OK = {"done", "published", "active", "up", "approved", "complete"}
 WAIT = {"pending", "queued", "running", "uploading", "awaiting_approval", "scheduled",
         "idea", "researched", "scripted", "produced", "degraded", "paused",
@@ -19,6 +32,10 @@ class Raw(str):
 
 def e(x):
     return html.escape("" if x is None else str(x))
+
+
+def svg(inner):
+    return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">%s</svg>' % inner
 
 
 def chip(status):
@@ -81,21 +98,29 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
 h1,h2,h3,.brand{font-family:var(--font-head)}
 a{color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ico{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;
+border-radius:8px;border:1px solid transparent;background:none;color:var(--ink);cursor:pointer}
+.icon-btn:hover{background:var(--accent-soft)}
 .shell{display:flex;min-height:100vh}
-.side{width:220px;flex:none;padding:20px 12px;border-right:1px solid var(--line);
-background:var(--surface);position:sticky;top:0;height:100vh;display:flex;
-flex-direction:column;gap:2px;overflow-y:auto}
-.brand{font-size:17px;font-weight:650;padding:2px 10px 16px}
-.side a{display:block;padding:9px 10px;border-radius:8px;color:var(--muted);text-decoration:none}
+.side{width:220px;flex:none;padding:14px 10px 16px;border-right:1px solid var(--line);background:var(--surface);
+position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:2px;
+overflow-y:auto;overflow-x:hidden;transition:width .15s}
+.side-head{display:flex;align-items:center;gap:8px;padding:0 0 14px 2px}
+.brand{font-size:17px;font-weight:650}
+.side a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;color:var(--muted);
+text-decoration:none;white-space:nowrap}
 .side a:hover{background:var(--accent-soft);color:var(--ink)}
 .side a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
-.tools{margin-top:auto;padding:12px 6px 0;display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--muted)}
-.tools select,.tools button{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);
+.tools{margin-top:auto;padding-top:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--muted)}
+.tool-btn{display:flex;align-items:center;gap:12px;width:100%;font:inherit;padding:9px 12px;min-height:40px;
+border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.fontctl{display:flex;flex-direction:column;gap:4px}
+.fontctl select{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);
 background:var(--bg);color:var(--ink);min-height:40px}
 .main{flex:1;min-width:0;max-width:1000px;padding:24px clamp(16px,4vw,40px) 48px}
 .page-title{font-size:24px;font-weight:650;margin:0 0 18px}
 .top,.scrim{display:none}
-#nav-toggle{position:absolute;opacity:0;pointer-events:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
 .tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
 .tile .k{color:var(--muted);font-size:13px}
@@ -117,43 +142,65 @@ tr:last-child td{border-bottom:0}
 .btn{font:inherit;padding:8px 16px;min-height:40px;border-radius:8px;border:1px solid var(--line);
 background:var(--surface);color:var(--ink);cursor:pointer}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
-@media (max-width:860px){
-.top{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);
-border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
-.burger{padding:8px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
-.side{position:fixed;left:0;top:0;bottom:0;z-index:10;transform:translateX(-100%);transition:transform .2s}
-#nav-toggle:checked ~ .shell .side{transform:none}
-#nav-toggle:checked ~ .shell .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9}
-#nav-toggle:focus-visible ~ .top .burger{outline:2px solid var(--accent)}
+@media (min-width:861px){
+html[data-nav="rail"] .side{width:64px;padding-left:8px;padding-right:8px}
+html[data-nav="rail"] .side .brand,html[data-nav="rail"] .side .lbl,html[data-nav="rail"] .fontctl{display:none}
+html[data-nav="rail"] .side-head{justify-content:center;padding-left:0}
+html[data-nav="rail"] .side a,html[data-nav="rail"] .tool-btn{justify-content:center;padding-left:0;padding-right:0}
 }
-.brand-btn{all:unset;box-sizing:border-box;cursor:pointer;font-family:var(--font-head);font-size:17px;font-weight:650;padding:2px 10px 16px;display:block;color:var(--ink)}
-.brand-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-.menu-btn{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;min-height:40px}
-@media (min-width:861px){html[data-nav="collapsed"] .side{display:none}html[data-nav="collapsed"] .top{display:flex;align-items:center;gap:12px;padding:16px clamp(16px,4vw,40px) 0}}
+@media (max-width:860px){
+.top{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--surface);
+border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.side{position:fixed;left:0;top:0;bottom:0;height:auto;width:min(280px,85vw);z-index:10;
+transform:translateX(-100%);transition:transform .2s}
+html[data-drawer="open"] .side{transform:none;box-shadow:0 0 40px rgba(0,0,0,.35)}
+html[data-drawer="open"] .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9}
+html[data-drawer="open"] body{overflow:hidden}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
 """
 
-HEAD_JS = ('try{var d=document.documentElement,t=localStorage.getItem("yt-theme"),'
-           'f=localStorage.getItem("yt-font");if(t){d.setAttribute("data-theme",t)}'
-           'if(f){d.setAttribute("data-font",f)}'
-           'if(localStorage.getItem("yt-nav")==="collapsed"&&matchMedia("(min-width:861px)").matches){d.setAttribute("data-nav","collapsed")}}catch(e){}')
 
-TAIL_JS = """(function(){var d=document.documentElement;
-function cur(){var t=d.getAttribute("data-theme");if(t){return t}
-return matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}
-var cb=document.getElementById("nav-toggle");
-function toggleNav(){if(matchMedia("(max-width:860px)").matches){cb.checked=!cb.checked}
-else{var c=d.getAttribute("data-nav")==="collapsed";
-if(c){d.removeAttribute("data-nav")}else{d.setAttribute("data-nav","collapsed")}
-try{localStorage.setItem("yt-nav",c?"open":"collapsed")}catch(e){}}}
-document.getElementById("brandbtn").onclick=toggleNav;
-document.getElementById("menubtn").onclick=toggleNav;
-document.getElementById("themebtn").onclick=function(){var n=cur()==="dark"?"light":"dark";
-d.setAttribute("data-theme",n);try{localStorage.setItem("yt-theme",n)}catch(e){}};
-var s=document.getElementById("fontsel");
+HEAD_JS = '''try{var d=document.documentElement,t=localStorage.getItem("yt-theme"),f=localStorage.getItem("yt-font"),n=localStorage.getItem("yt-nav");if(t){d.setAttribute("data-theme",t)}if(f){d.setAttribute("data-font",f)}if(n==="rail"||n==="collapsed"){d.setAttribute("data-nav","rail")}}catch(e){}'''
+
+TAIL_JS = '''(function(){
+var d=document.documentElement;
+function $(id){return document.getElementById(id)}
+var mq=matchMedia("(max-width:860px)");
+function phone(){return mq.matches}
+function isOpen(){return d.getAttribute("data-drawer")==="open"}
+function setDrawer(open){
+  if(open){d.setAttribute("data-drawer","open")}else{d.removeAttribute("data-drawer")}
+  $("menubtn").setAttribute("aria-expanded",open?"true":"false")}
+function toggleRail(){
+  var r=d.getAttribute("data-nav")==="rail";
+  if(r){d.removeAttribute("data-nav")}else{d.setAttribute("data-nav","rail")}
+  try{localStorage.setItem("yt-nav",r?"open":"rail")}catch(e){}}
+$("menubtn").onclick=function(){setDrawer(!isOpen())};
+$("railbtn").onclick=function(){if(phone()){setDrawer(false)}else{toggleRail()}};
+$("scrim").onclick=function(){setDrawer(false)};
+document.addEventListener("keydown",function(ev){if(ev.key==="Escape"){setDrawer(false)}});
+if(mq.addEventListener){mq.addEventListener("change",function(){setDrawer(false)})}
+function curTheme(){var t=d.getAttribute("data-theme");if(t){return t}
+  return matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}
+$("themebtn").onclick=function(){var n=curTheme()==="dark"?"light":"dark";
+  d.setAttribute("data-theme",n);try{localStorage.setItem("yt-theme",n)}catch(e){}};
+var s=$("fontsel");
 try{s.value=localStorage.getItem("yt-font")||"modern"}catch(e){}
-s.onchange=function(){d.setAttribute("data-font",s.value);
-try{localStorage.setItem("yt-font",s.value)}catch(e){}}})();"""
+s.onchange=function(){d.setAttribute("data-font",s.value);try{localStorage.setItem("yt-font",s.value)}catch(e){}};
+var sx=0,sy=0,mode=null;
+document.addEventListener("touchstart",function(ev){
+  if(!phone()||ev.touches.length!==1){mode=null;return}
+  var t=ev.touches[0];sx=t.clientX;sy=t.clientY;
+  mode=isOpen()?"close":(sx<=30?"open":null)},{passive:true});
+document.addEventListener("touchend",function(ev){
+  if(!mode){return}
+  var t=ev.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
+  if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5){
+    if(mode==="open"&&dx>0){setDrawer(true)}
+    if(mode==="close"&&dx<0){setDrawer(false)}}
+  mode=null},{passive:true});
+})();'''
 
 ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
         "%3Ccircle cx='8' cy='8' r='7' fill='%236c47ff'/%3E%3C/svg%3E")
@@ -164,12 +211,13 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <link rel="icon" href="@@ICON@@">
 <script>@@HEADJS@@</script>
 <style>@@CSS@@</style></head><body>
-<input type="checkbox" id="nav-toggle" aria-label="Menu">
-<header class="top"><button type="button" id="menubtn" class="menu-btn" aria-label="Open menu">Menu</button><span class="brand">YT System</span></header>
-<div class="shell"><label class="scrim" for="nav-toggle"></label>
-<nav class="side"><button type="button" id="brandbtn" class="brand-btn" title="Collapse menu">YT System</button>@@NAV@@
-<div class="tools"><button id="themebtn" type="button">Switch theme</button>
-<label>Type style<select id="fontsel"><option value="modern">Modern</option>
+<header class="top"><button type="button" id="menubtn" class="icon-btn" aria-label="Open menu" aria-expanded="false">@@HAMB@@</button><span class="brand">YT System</span></header>
+<div class="shell"><div class="scrim" id="scrim"></div>
+<nav class="side" id="side" aria-label="Main">
+<div class="side-head"><button type="button" id="railbtn" class="icon-btn" aria-label="Expand or collapse the menu">@@HAMB@@</button><span class="brand">YT System</span></div>
+@@NAV@@
+<div class="tools"><button id="themebtn" type="button" class="tool-btn" aria-label="Switch theme" title="Switch theme">@@MOON@@<span class="lbl">Switch theme</span></button>
+<label class="fontctl">Type style<select id="fontsel"><option value="modern">Modern</option>
 <option value="rounded">Rounded</option><option value="serif">Serif headings</option>
 <option value="technical">Technical</option></select></label></div></nav>
 <main class="main"><h1 class="page-title">@@TITLE@@</h1>@@BODY@@</main></div>
@@ -177,11 +225,15 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 
 
 def layout(title, body, active, refresh=False):
-    links = "".join('<a href="%s"%s>%s</a>' % (u, ' class="on"' if u == active else "", n)
-                    for u, n in NAV)
+    links = "".join(
+        '<a href="%s"%s aria-label="%s" title="%s">%s<span class="lbl">%s</span></a>'
+        % (u, ' class="on" aria-current="page"' if u == active else "", n, n,
+           svg(ICONS.get(u, "")), n)
+        for u, n in NAV)
     page = (PAGE.replace("@@REFRESH@@", '<meta http-equiv="refresh" content="10">' if refresh else "")
             .replace("@@TITLE@@", e(title)).replace("@@ICON@@", ICON)
             .replace("@@HEADJS@@", HEAD_JS).replace("@@CSS@@", CSS)
+            .replace("@@HAMB@@", svg(HAMBURGER)).replace("@@MOON@@", svg(MOON))
             .replace("@@NAV@@", links).replace("@@TAILJS@@", TAIL_JS)
             .replace("@@BODY@@", body))
     return HTMLResponse(page)
