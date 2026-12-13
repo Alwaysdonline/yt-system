@@ -1,0 +1,175 @@
+import html
+
+from fastapi.responses import HTMLResponse
+
+NAV = [("/", "Overview"), ("/channels", "Channels"), ("/videos", "Videos"),
+       ("/tasks", "Tasks"), ("/publishing", "Publishing"),
+       ("/analytics", "Analytics"), ("/system", "System")]
+
+OK = {"done", "published", "active", "up", "approved", "complete"}
+WAIT = {"pending", "queued", "running", "uploading", "awaiting_approval", "scheduled",
+        "idea", "researched", "scripted", "produced", "degraded", "paused",
+        "changes_requested"}
+BAD = {"failed", "blocked", "error", "down", "rejected", "limit_reached", "cancelled"}
+
+
+class Raw(str):
+    """Text that is already safe HTML and must not be escaped again."""
+
+
+def e(x):
+    return html.escape("" if x is None else str(x))
+
+
+def chip(status):
+    s = str(status or "")
+    kind = "ok" if s in OK else "bad" if s in BAD else "wait" if s in WAIT else "neutral"
+    return Raw("<span class='chip %s'>%s</span>" % (kind, e(s.replace("_", " "))))
+
+
+def _cell(c):
+    return c if isinstance(c, Raw) else e(c)
+
+
+def table(headers, rows, empty="Nothing here yet."):
+    if not rows:
+        return "<div class='panel empty'>%s</div>" % e(empty)
+    head = "".join("<th>%s</th>" % e(h) for h in headers)
+    body = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % _cell(c) for c in r) for r in rows)
+    return "<div class='tablewrap'><table><tr>%s</tr>%s</table></div>" % (head, body)
+
+
+def tile(label, value, sub="", extra=""):
+    return ("<div class='tile'><div class='k'>%s</div><div class='v'>%s</div>"
+            "<div class='s'>%s</div>%s</div>") % (e(label), e(value), e(sub), extra)
+
+
+def grid(*tiles):
+    return "<div class='grid'>%s</div>" % "".join(tiles)
+
+
+def panel(inner):
+    return "<div class='panel'>%s</div>" % inner
+
+
+def section(title):
+    return "<h2 class='sect'>%s</h2>" % e(title)
+
+
+CSS = """
+:root{--bg:#fafafc;--surface:#ffffff;--ink:#1b1b25;--muted:#6b6b7b;--line:#e6e6ee;
+--accent:#6c47ff;--on-accent:#ffffff;--accent-soft:#efeaff;
+--ok:#17734f;--ok-soft:#e1f4ea;--wait:#8a5a00;--wait-soft:#fcefd0;
+--bad:#b83232;--bad-soft:#fde6e6;--neutral-soft:#eeeef4;--radius:10px;
+--font:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+--font-head:var(--font);--font-data:var(--font)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+--bg:#121218;--surface:#1a1a23;--ink:#ececf3;--muted:#9a9aae;--line:#2b2b38;
+--accent:#a591ff;--on-accent:#15122a;--accent-soft:#2a2442;
+--ok:#59d19b;--ok-soft:#173326;--wait:#f0c15a;--wait-soft:#38300f;
+--bad:#ff8585;--bad-soft:#401d1d;--neutral-soft:#262633}}
+:root[data-theme="dark"]{
+--bg:#121218;--surface:#1a1a23;--ink:#ececf3;--muted:#9a9aae;--line:#2b2b38;
+--accent:#a591ff;--on-accent:#15122a;--accent-soft:#2a2442;
+--ok:#59d19b;--ok-soft:#173326;--wait:#f0c15a;--wait-soft:#38300f;
+--bad:#ff8585;--bad-soft:#401d1d;--neutral-soft:#262633}
+:root[data-font="rounded"]{--font:"Nunito","Varela Round","Trebuchet MS",ui-rounded,system-ui,sans-serif}
+:root[data-font="serif"]{--font-head:Georgia,"Times New Roman",serif}
+:root[data-font="technical"]{--font-data:ui-monospace,"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
+h1,h2,h3,.brand{font-family:var(--font-head)}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.shell{display:flex;min-height:100vh}
+.side{width:220px;flex:none;padding:20px 12px;border-right:1px solid var(--line);
+background:var(--surface);position:sticky;top:0;height:100vh;display:flex;
+flex-direction:column;gap:2px;overflow-y:auto}
+.brand{font-size:17px;font-weight:650;padding:2px 10px 16px}
+.side a{display:block;padding:9px 10px;border-radius:8px;color:var(--muted);text-decoration:none}
+.side a:hover{background:var(--accent-soft);color:var(--ink)}
+.side a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.tools{margin-top:auto;padding:12px 6px 0;display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--muted)}
+.tools select,.tools button{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);
+background:var(--bg);color:var(--ink);min-height:40px}
+.main{flex:1;min-width:0;max-width:1000px;padding:24px clamp(16px,4vw,40px) 48px}
+.page-title{font-size:24px;font-weight:650;margin:0 0 18px}
+.top,.scrim{display:none}
+#nav-toggle{position:absolute;opacity:0;pointer-events:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.tile .k{color:var(--muted);font-size:13px}
+.tile .v{font-size:28px;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;font-family:var(--font-data)}
+.tile .s{color:var(--muted);font-size:13px;margin-bottom:6px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin:12px 0}
+.empty{color:var(--muted);text-align:center;padding:22px}
+.sect{font-size:15px;font-weight:650;margin:28px 0 10px}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{color:var(--muted);font-weight:600;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);font-family:var(--font-data);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.chip{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600;font-family:var(--font)}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}
+.chip.wait{background:var(--wait-soft);color:var(--wait)}
+.chip.bad{background:var(--bad-soft);color:var(--bad)}
+.chip.neutral{background:var(--neutral-soft);color:var(--muted)}
+.btn{font:inherit;padding:8px 16px;min-height:40px;border-radius:8px;border:1px solid var(--line);
+background:var(--surface);color:var(--ink);cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+@media (max-width:860px){
+.top{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);
+border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.burger{padding:8px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.side{position:fixed;left:0;top:0;bottom:0;z-index:10;transform:translateX(-100%);transition:transform .2s}
+#nav-toggle:checked ~ .shell .side{transform:none}
+#nav-toggle:checked ~ .shell .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9}
+#nav-toggle:focus-visible ~ .top .burger{outline:2px solid var(--accent)}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none !important}}
+"""
+
+HEAD_JS = ('try{var d=document.documentElement,t=localStorage.getItem("yt-theme"),'
+           'f=localStorage.getItem("yt-font");if(t){d.setAttribute("data-theme",t)}'
+           'if(f){d.setAttribute("data-font",f)}}catch(e){}')
+
+TAIL_JS = """(function(){var d=document.documentElement;
+function cur(){var t=d.getAttribute("data-theme");if(t){return t}
+return matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}
+document.getElementById("themebtn").onclick=function(){var n=cur()==="dark"?"light":"dark";
+d.setAttribute("data-theme",n);try{localStorage.setItem("yt-theme",n)}catch(e){}};
+var s=document.getElementById("fontsel");
+try{s.value=localStorage.getItem("yt-font")||"modern"}catch(e){}
+s.onchange=function(){d.setAttribute("data-font",s.value);
+try{localStorage.setItem("yt-font",s.value)}catch(e){}}})();"""
+
+ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
+        "%3Ccircle cx='8' cy='8' r='7' fill='%236c47ff'/%3E%3C/svg%3E")
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+@@REFRESH@@<title>@@TITLE@@ - YT System</title>
+<link rel="icon" href="@@ICON@@">
+<script>@@HEADJS@@</script>
+<style>@@CSS@@</style></head><body>
+<input type="checkbox" id="nav-toggle" aria-label="Menu">
+<header class="top"><label for="nav-toggle" class="burger">Menu</label><span class="brand">YT System</span></header>
+<div class="shell"><label class="scrim" for="nav-toggle"></label>
+<nav class="side"><div class="brand">YT System</div>@@NAV@@
+<div class="tools"><button id="themebtn" type="button">Switch theme</button>
+<label>Type style<select id="fontsel"><option value="modern">Modern</option>
+<option value="rounded">Rounded</option><option value="serif">Serif headings</option>
+<option value="technical">Technical</option></select></label></div></nav>
+<main class="main"><h1 class="page-title">@@TITLE@@</h1>@@BODY@@</main></div>
+<script>@@TAILJS@@</script></body></html>"""
+
+
+def layout(title, body, active, refresh=False):
+    links = "".join('<a href="%s"%s>%s</a>' % (u, ' class="on"' if u == active else "", n)
+                    for u, n in NAV)
+    page = (PAGE.replace("@@REFRESH@@", '<meta http-equiv="refresh" content="10">' if refresh else "")
+            .replace("@@TITLE@@", e(title)).replace("@@ICON@@", ICON)
+            .replace("@@HEADJS@@", HEAD_JS).replace("@@CSS@@", CSS)
+            .replace("@@NAV@@", links).replace("@@TAILJS@@", TAIL_JS)
+            .replace("@@BODY@@", body))
+    return HTMLResponse(page)
