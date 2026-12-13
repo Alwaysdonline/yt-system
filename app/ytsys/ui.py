@@ -126,16 +126,28 @@ border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
 #nav-toggle:checked ~ .shell .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9}
 #nav-toggle:focus-visible ~ .top .burger{outline:2px solid var(--accent)}
 }
+.brand-btn{all:unset;box-sizing:border-box;cursor:pointer;font-family:var(--font-head);font-size:17px;font-weight:650;padding:2px 10px 16px;display:block;color:var(--ink)}
+.brand-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.menu-btn{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;min-height:40px}
+@media (min-width:861px){html[data-nav="collapsed"] .side{display:none}html[data-nav="collapsed"] .top{display:flex;align-items:center;gap:12px;padding:16px clamp(16px,4vw,40px) 0}}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
 """
 
 HEAD_JS = ('try{var d=document.documentElement,t=localStorage.getItem("yt-theme"),'
            'f=localStorage.getItem("yt-font");if(t){d.setAttribute("data-theme",t)}'
-           'if(f){d.setAttribute("data-font",f)}}catch(e){}')
+           'if(f){d.setAttribute("data-font",f)}'
+           'if(localStorage.getItem("yt-nav")==="collapsed"&&matchMedia("(min-width:861px)").matches){d.setAttribute("data-nav","collapsed")}}catch(e){}')
 
 TAIL_JS = """(function(){var d=document.documentElement;
 function cur(){var t=d.getAttribute("data-theme");if(t){return t}
 return matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}
+var cb=document.getElementById("nav-toggle");
+function toggleNav(){if(matchMedia("(max-width:860px)").matches){cb.checked=!cb.checked}
+else{var c=d.getAttribute("data-nav")==="collapsed";
+if(c){d.removeAttribute("data-nav")}else{d.setAttribute("data-nav","collapsed")}
+try{localStorage.setItem("yt-nav",c?"open":"collapsed")}catch(e){}}}
+document.getElementById("brandbtn").onclick=toggleNav;
+document.getElementById("menubtn").onclick=toggleNav;
 document.getElementById("themebtn").onclick=function(){var n=cur()==="dark"?"light":"dark";
 d.setAttribute("data-theme",n);try{localStorage.setItem("yt-theme",n)}catch(e){}};
 var s=document.getElementById("fontsel");
@@ -153,9 +165,9 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <script>@@HEADJS@@</script>
 <style>@@CSS@@</style></head><body>
 <input type="checkbox" id="nav-toggle" aria-label="Menu">
-<header class="top"><label for="nav-toggle" class="burger">Menu</label><span class="brand">YT System</span></header>
+<header class="top"><button type="button" id="menubtn" class="menu-btn" aria-label="Open menu">Menu</button><span class="brand">YT System</span></header>
 <div class="shell"><label class="scrim" for="nav-toggle"></label>
-<nav class="side"><div class="brand">YT System</div>@@NAV@@
+<nav class="side"><button type="button" id="brandbtn" class="brand-btn" title="Collapse menu">YT System</button>@@NAV@@
 <div class="tools"><button id="themebtn" type="button">Switch theme</button>
 <label>Type style<select id="fontsel"><option value="modern">Modern</option>
 <option value="rounded">Rounded</option><option value="serif">Serif headings</option>
