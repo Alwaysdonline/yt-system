@@ -4,7 +4,7 @@ from fastapi.responses import HTMLResponse
 
 NAV = [("/", "Overview"), ("/channels", "Channels"), ("/videos", "Videos"),
        ("/tasks", "Tasks"), ("/publishing", "Publishing"),
-       ("/analytics", "Analytics"), ("/system", "System")]
+       ("/analytics", "Analytics"), ("/ai", "AI"), ("/system", "System")]
 
 OK = {"done", "published", "active", "up", "approved", "complete"}
 WAIT = {"pending", "queued", "running", "uploading", "awaiting_approval", "scheduled",

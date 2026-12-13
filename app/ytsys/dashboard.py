@@ -4,10 +4,13 @@ import shutil
 import urllib.request
 
 import psutil
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel
 
+from . import aipage, llm
 from .db import DB_PATH, connect, migrate
+from .llm import LLMUnavailable
 from .ui import chip, grid, layout, panel, section, table, tile
 from .worker import PAUSE_FILE
 
@@ -42,7 +45,21 @@ def _ollama():
         return "Running", ""
 
 
-def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR):
+class ChatIn(BaseModel):
+    conversation_id: int | None = None
+    message: str
+    model: str = "fast"
+
+
+def _chat_rows(con, cid):
+    return [dict(r) for r in con.execute(
+        "SELECT role, content, model, prompt_tokens, gen_tokens, tokens_per_s, "
+        "load_s, total_s, num_ctx, created_at FROM chat_messages "
+        "WHERE conversation_id=? ORDER BY id", (cid,))]
+
+
+def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
+               allowed_hosts=("127.0.0.1", "localhost"), llm_chat=None):
     app = FastAPI(title="YT System")
     pause_file = pathlib.Path(pause_file)
     backup_dir = pathlib.Path(backup_dir)
@@ -159,6 +176,121 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR):
             [tuple(r) for r in rows(
                 "SELECT version, name, applied_at FROM schema_migrations ORDER BY version")])
         return layout("System", body, "/system", refresh=True)
+
+    chat_fn = llm_chat or llm.chat_stats
+
+    def guard(request: Request):
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0]
+        if host not in allowed_hosts:
+            raise HTTPException(status_code=403, detail="This address is not allowed.")
+        if request.method != "GET" and request.headers.get("x-yt") != "1":
+            raise HTTPException(status_code=403, detail="Missing request header.")
+
+    @app.get("/ai", response_class=HTMLResponse, dependencies=[Depends(guard)])
+    def ai_page():
+        con = connect(db_path)
+        try:
+            recent = con.execute(
+                "SELECT model, tokens_per_s FROM chat_messages WHERE role='assistant' "
+                "AND tokens_per_s IS NOT NULL ORDER BY id DESC LIMIT 20").fetchall()
+            last = con.execute(
+                "SELECT tokens_per_s, prompt_tokens, gen_tokens, num_ctx FROM chat_messages "
+                "WHERE role='assistant' AND model IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+            events = [tuple(r) for r in con.execute(aipage.EVENTS_SQL)]
+        finally:
+            con.close()
+        page = aipage.body(aipage.ollama_status(),
+                           aipage.speed_summary([(r[0], r[1]) for r in recent]),
+                           dict(last) if last else None, events)
+        return layout("AI", page, "/ai")
+
+    @app.get("/api/activity", dependencies=[Depends(guard)])
+    def api_activity():
+        con = connect(db_path)
+        try:
+            keys = ("created_at", "task_id", "agent", "kind", "event", "detail")
+            return {"events": [dict(zip(keys, tuple(r))) for r in con.execute(aipage.EVENTS_SQL)]}
+        finally:
+            con.close()
+
+    @app.get("/api/chat/conversations", dependencies=[Depends(guard)])
+    def api_conversations():
+        con = connect(db_path)
+        try:
+            return {"conversations": [dict(r) for r in con.execute(
+                "SELECT id, title, updated_at FROM chat_conversations "
+                "ORDER BY updated_at DESC, id DESC LIMIT 100")]}
+        finally:
+            con.close()
+
+    @app.get("/api/chat/{cid}", dependencies=[Depends(guard)])
+    def api_chat_get(cid: int):
+        con = connect(db_path)
+        try:
+            if not con.execute("SELECT 1 FROM chat_conversations WHERE id=?", (cid,)).fetchone():
+                raise HTTPException(status_code=404, detail="Conversation not found.")
+            return {"messages": _chat_rows(con, cid)}
+        finally:
+            con.close()
+
+    @app.delete("/api/chat/{cid}", dependencies=[Depends(guard)])
+    def api_chat_delete(cid: int):
+        con = connect(db_path)
+        try:
+            if con.execute("DELETE FROM chat_conversations WHERE id=?", (cid,)).rowcount == 0:
+                raise HTTPException(status_code=404, detail="Conversation not found.")
+            return {"deleted": cid}
+        finally:
+            con.close()
+
+    @app.post("/api/chat", dependencies=[Depends(guard)])
+    def api_chat(body: ChatIn):
+        text = body.message.strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Write a message first.")
+        if len(text) > 4000:
+            raise HTTPException(status_code=400, detail="Message is too long (4000 characters at most).")
+        if body.model not in ("fast", "deep"):
+            raise HTTPException(status_code=400, detail="Unknown model choice.")
+        con = connect(db_path)
+        try:
+            cid = body.conversation_id
+            if cid is None:
+                cid = con.execute("INSERT INTO chat_conversations(title) VALUES(?)",
+                                  (text[:40],)).lastrowid
+            elif not con.execute("SELECT 1 FROM chat_conversations WHERE id=?", (cid,)).fetchone():
+                raise HTTPException(status_code=404, detail="Conversation not found.")
+            con.execute("INSERT INTO chat_messages(conversation_id, role, content) VALUES(?,?,?)",
+                        (cid, "user", text))
+            hist = con.execute(
+                "SELECT role, content FROM chat_messages WHERE conversation_id=? "
+                "ORDER BY id DESC LIMIT 20", (cid,)).fetchall()
+        finally:
+            con.close()
+        messages = [{"role": r[0], "content": r[1]} for r in reversed(hist)]
+        try:
+            res = chat_fn(messages, kind=body.model)
+        except LLMUnavailable as err:
+            return JSONResponse(status_code=503, content={"detail": str(err), "conversation_id": cid})
+        except Exception as err:
+            return JSONResponse(status_code=502, content={
+                "detail": "The model returned an error: %s" % str(err)[:200], "conversation_id": cid})
+        reply = {"role": "assistant", "content": res["text"], "model": res["model"],
+                 "prompt_tokens": res["prompt_tokens"], "gen_tokens": res["gen_tokens"],
+                 "tokens_per_s": res["tokens_per_s"], "load_s": res["load_s"],
+                 "total_s": res["total_s"], "num_ctx": res["num_ctx"]}
+        con = connect(db_path)
+        try:
+            con.execute(
+                "INSERT INTO chat_messages(conversation_id, role, content, model, prompt_tokens, "
+                "gen_tokens, tokens_per_s, load_s, total_s, num_ctx) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (cid, "assistant", reply["content"], reply["model"], reply["prompt_tokens"],
+                 reply["gen_tokens"], reply["tokens_per_s"], reply["load_s"],
+                 reply["total_s"], reply["num_ctx"]))
+            con.execute("UPDATE chat_conversations SET updated_at=datetime('now') WHERE id=?", (cid,))
+        finally:
+            con.close()
+        return {"conversation_id": cid, "assistant": reply}
 
     @app.post("/pause")
     def pause():
