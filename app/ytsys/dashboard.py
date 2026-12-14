@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import shutil
 import sqlite3
@@ -7,13 +8,13 @@ import urllib.request
 
 import psutil
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
-from . import aipage, auth, llm
+from . import aipage, approval, auth, llm, reviewpage
 from .db import DB_PATH, connect, migrate
 from .llm import LLMUnavailable
-from .ui import chip, grid, layout, login_form, panel, section, table, tile
+from .ui import Raw, chip, e, grid, layout, login_form, panel, section, table, tile
 from .worker import PAUSE_FILE
 
 BACKUP_DIR = pathlib.Path(r"C:\yt-backups")
@@ -57,6 +58,25 @@ def _ollama():
         return "Running", ""
 
 
+def worker_view(hb, paused):
+    """(value, detail) for the Worker tile, from the newest heartbeat row (or None)."""
+    if hb is None:
+        value, sub = "Not running", "No worker has started yet. Start it with: python -m ytsys.worker"
+    elif hb["state"] == "stopped":
+        value, sub = "Stopped", "The worker shut down cleanly."
+    elif hb["age"] > 30:
+        value, sub = "Not responding", "No heartbeat for %d s. It may have crashed or the PC slept." % hb["age"]
+    elif paused or hb["state"] == "paused":
+        value, sub = "Paused", "No new tasks start until you resume."
+    elif hb["current_task"]:
+        value, sub = "Running", "Working on task #%s" % hb["current_task"]
+    else:
+        value, sub = "Running", "Idle, waiting for tasks"
+    if paused and value in ("Not running", "Stopped", "Not responding"):
+        sub += " Pause is set."
+    return value, sub
+
+
 class ChatIn(BaseModel):
     conversation_id: int | None = None
     message: str
@@ -72,8 +92,11 @@ def _chat_rows(con, cid):
 
 def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
                allowed_hosts=("127.0.0.1", "localhost"), llm_chat=None,
-               require_login=True, cookie_secure=False):
+               require_login=True, cookie_secure=False, data_dir=None):
     app = FastAPI(title="YT System")
+    ddir = pathlib.Path(data_dir) if data_dir else approval.DATA_DIR
+    extra_hosts = [h.strip() for h in os.environ.get("YT_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    allowed_hosts = tuple(allowed_hosts) + tuple(extra_hosts)
     pause_file = pathlib.Path(pause_file)
     backup_dir = pathlib.Path(backup_dir)
     boot = connect(db_path)
@@ -97,16 +120,20 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
         vids = {r[0]: r[1] for r in rows("SELECT status, COUNT(*) FROM videos GROUP BY status")}
         nch = rows("SELECT COUNT(*) FROM channels WHERE status='active'")[0][0]
         paused = pause_file.exists()
+        hbrows = rows(
+            "SELECT worker, state, current_task, "
+            "CAST(strftime('%s','now') AS INTEGER) - CAST(strftime('%s', last_seen) AS INTEGER) AS age "
+            "FROM worker_heartbeat ORDER BY last_seen DESC LIMIT 1")
+        wv, ws = worker_view(dict(hbrows[0]) if hbrows else None, paused)
         summary = ", ".join("%s: %d" % (r[0], r[1]) for r in tasks) or "empty"
         btn = ("<form method='post' action='/%s'><input type='hidden' name='csrf' value='__CSRF__'><button class='btn primary'>%s</button></form>"
                % ("resume" if paused else "pause", "Resume" if paused else "Pause"))
         body = grid(
-            tile("Awaiting your approval", vids.get("awaiting_approval", 0), "videos"),
+            tile("Awaiting your approval", vids.get("awaiting_approval", 0), "videos",
+                 "<a href='/videos'>Review videos</a>"),
             tile("Active channels", nch, "channels"),
             tile("Queue", tmap.get("pending", 0) + tmap.get("running", 0), summary),
-            tile("Worker", "PAUSED" if paused else "Active",
-                 "No new tasks start until you resume." if paused
-                 else "This page cannot tell if the worker program is running.", btn))
+            tile("Worker", wv, ws, btn))
         body += section("This computer") + _resources()
         return layout("Overview", body, "/", refresh=True)
 
@@ -127,7 +154,8 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
             "SELECT v.id, c.name, v.title, v.format, v.status, v.updated_at "
             "FROM videos v JOIN channels c ON c.id = v.channel_id "
             "ORDER BY v.id DESC LIMIT 100")
-        out = [(r[0], r[1], r[2], r[3], chip(r[4]), r[5]) for r in data]
+        out = [(r[0], r[1], Raw('<a href="/videos/%d">%s</a>' % (r[0], e(r[2]))), r[3], chip(r[4]), r[5])
+               for r in data]
         return layout("Videos", table(
             ["id", "channel", "title", "format", "stage", "updated"],
             out, "No videos yet."), "/videos")
@@ -418,6 +446,74 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
         threading.Thread(target=run_chat_job, args=(job_id, cid, messages, body.model),
                          daemon=True).start()
         return {"conversation_id": cid, "job_id": job_id}
+
+    def _review(vid, error=None, status=200):
+        con = connect(db_path)
+        try:
+            video = con.execute(
+                "SELECT v.id, v.title, v.status, v.format, c.name AS channel FROM videos v "
+                "JOIN channels c ON c.id = v.channel_id WHERE v.id=?", (vid,)).fetchone()
+            if video is None:
+                raise HTTPException(status_code=404, detail="Video not found.")
+            ver = con.execute(
+                "SELECT id, version, content_hash, metadata_json, created_at FROM video_versions "
+                "WHERE video_id=? ORDER BY version DESC LIMIT 1", (vid,)).fetchone()
+            hist = con.execute(
+                "SELECT a.decided_at, a.decision, v.version, a.note, a.publish_at, a.method FROM approvals a "
+                "JOIN video_versions v ON v.id = a.version_id WHERE a.video_id=? ORDER BY a.id DESC",
+                (vid,)).fetchall()
+            verified = approval.verify_version(con, ver["id"], ddir) if ver is not None else (False, "")
+            queued = con.execute("SELECT 1 FROM publications WHERE video_id=? AND status != 'failed'",
+                                 (vid,)).fetchone() is not None
+        finally:
+            con.close()
+        body = reviewpage.render(dict(video), dict(ver) if ver else None, [tuple(h) for h in hist],
+                                 verified, queued, error)
+        resp = layout("Review: " + video["title"][:60], body, "/videos")
+        resp.status_code = status
+        return resp
+
+    @app.get("/videos/{vid}", response_class=HTMLResponse)
+    def review_get(vid: int):
+        return _review(vid)
+
+    @app.post("/videos/{vid}/decide")
+    def videos_decide(request: Request, vid: int, csrf: str = Form(""), version_id: int = Form(0),
+                      decision: str = Form(""), confirm: str = Form(""), publish_at: str = Form(""),
+                      note: str = Form("")):
+        need_csrf(request, csrf)
+        actor = (request.state.session or {}).get("username", "local")
+        error = None
+        con = connect(db_path)
+        try:
+            approval.decide(con, vid, version_id, decision, note, confirm, publish_at, actor, ddir)
+        except approval.ApprovalError as err:
+            error = str(err)
+        finally:
+            con.close()
+        if error:
+            return _review(vid, error, 400)
+        return RedirectResponse("/videos/%d" % vid, status_code=303)
+
+    @app.get("/media/{version_id}/{kind}")
+    def media_get(version_id: int, kind: str):
+        if kind not in ("video", "thumbnail"):
+            raise HTTPException(status_code=404, detail="Not found.")
+        con = connect(db_path)
+        try:
+            row = con.execute("SELECT metadata_json FROM video_versions WHERE id=?", (version_id,)).fetchone()
+        finally:
+            con.close()
+        ent = ((json.loads(row[0] or "{}").get("files") or {}).get(kind)) if row else None
+        if not ent:
+            raise HTTPException(status_code=404, detail="Not found.")
+        try:
+            path = approval.resolve_path(ent["path"], ddir)
+        except approval.ApprovalError:
+            raise HTTPException(status_code=404, detail="Not found.")
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Not found.")
+        return FileResponse(path)
 
     @app.post("/pause")
     def pause(request: Request, csrf: str = Form("")):

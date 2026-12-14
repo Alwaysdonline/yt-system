@@ -20,16 +20,17 @@ con.execute("INSERT INTO video_versions(video_id,channel_id,version,content_hash
 print(expect_fail(con, "INSERT INTO video_versions(video_id,channel_id,version,content_hash) VALUES(1,2,2,'x')"))
 pub = "INSERT INTO publications(channel_id,video_id,version_id,content_hash) VALUES(1,1,1,'hash1')"
 print(expect_fail(con, pub))
-print(expect_fail(con, "INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision) VALUES(1,1,1,'wrong','approved')"))
+print(expect_fail(con, "INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision,publish_at) VALUES(1,1,1,'wrong','approved','2030-01-01T00:00:00Z')"))
 
-con.execute("INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision) VALUES(1,1,1,'hash1','approved')")
+print(expect_fail(con, "INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision) VALUES(1,1,1,'hash1','approved')"))
+con.execute("INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision,publish_at) VALUES(1,1,1,'hash1','approved','2030-01-01T00:00:00Z')")
 con.execute(pub)
 print("publish with matching approval: ok")
 print(expect_fail(con, pub))
 print(expect_fail(con, "UPDATE video_versions SET content_hash='z' WHERE id=1"))
 
 con.execute("INSERT INTO video_versions(video_id,channel_id,version,content_hash) VALUES(1,1,2,'hash2')")
-con.execute("INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision) VALUES(1,1,2,'hash2','approved')")
+con.execute("INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision,publish_at) VALUES(1,1,2,'hash2','approved','2030-01-01T00:00:00Z')")
 con.execute("INSERT INTO approvals(channel_id,video_id,version_id,content_hash,decision) VALUES(1,1,2,'hash2','rejected')")
 print(expect_fail(con, "INSERT INTO publications(channel_id,video_id,version_id,content_hash) VALUES(1,1,2,'hash2')"))
 print("ALL CHECKS PASSED")

@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as td:
     print("4 ok: navigation bar on the overview")
 
     c.post("/pause", follow_redirects=False)
-    assert pause.exists() and "PAUSED" in c.get("/").text
+    assert pause.exists() and "Pause is set" in c.get("/").text
     c.post("/resume", follow_redirects=False)
     assert not pause.exists()
     print("5 ok: pause and resume create and remove the PAUSE file")
