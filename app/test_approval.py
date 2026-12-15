@@ -126,6 +126,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     page = c.get("/videos/6")
     assert page.status_code == 200 and "&lt;b&gt;Real&lt;/b&gt; title" in page.text and "<b>Real</b>" not in page.text
     assert "/media/%d/video" % v6 in page.text
+    assert page.text.count('role="tab"') == 5 and 'role="tabpanel"' in page.text
+    assert "Files match the fingerprint" in page.text and 'id="panel-decision"' in page.text
     assert c.get("/media/%d/video" % v6).content == vfile.read_bytes()
     assert c.get("/media/%d/other" % v6).status_code == 404
     assert c.get("/media/9999/video").status_code == 404 and c.get("/videos/999").status_code == 404
@@ -134,6 +136,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     body = {"version_id": v6, "decision": "approved", "confirm": "yes", "publish_at": future()}
     r = c.post("/videos/6/decide", data=body)
     assert r.status_code == 400 and "Type the word APPROVE" in r.text and status(con, 6) == "awaiting_approval"
+    assert "data-error" in r.text
     r = c.post("/videos/6/decide", data=dict(body, confirm="APPROVE"), follow_redirects=False)
     assert r.status_code == 303 and status(con, 6) == "approved"
     assert "Approved for publishing at" in c.get("/videos/6").text

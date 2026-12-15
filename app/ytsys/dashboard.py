@@ -469,7 +469,8 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
             con.close()
         body = reviewpage.render(dict(video), dict(ver) if ver else None, [tuple(h) for h in hist],
                                  verified, queued, error)
-        resp = layout("Review: " + video["title"][:60], body, "/videos")
+        resp = layout("Review: " + video["title"][:60], body, "/videos",
+                      sub="Check each tab, then decide in the Decision tab.")
         resp.status_code = status
         return resp
 
@@ -493,7 +494,7 @@ def create_app(db_path=DB_PATH, pause_file=PAUSE_FILE, backup_dir=BACKUP_DIR,
             con.close()
         if error:
             return _review(vid, error, 400)
-        return RedirectResponse("/videos/%d" % vid, status_code=303)
+        return RedirectResponse("/videos/%d#decision" % vid, status_code=303)
 
     @app.get("/media/{version_id}/{kind}")
     def media_get(version_id: int, kind: str):

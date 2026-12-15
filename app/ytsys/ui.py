@@ -17,6 +17,17 @@ ICONS = {
     "/system": '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
 }
 HAMBURGER = '<path d="M4 7h16M4 12h16M4 17h16"/>'
+
+SUBS = {
+    "/": "What needs your attention right now.",
+    "/channels": "The channels this system runs, each kept separate.",
+    "/videos": "Every video and its stage. Open one to review it.",
+    "/tasks": "The work queue, newest first.",
+    "/publishing": "Approved videos waiting to go out, and what has been published.",
+    "/analytics": "Measured results from your channels.",
+    "/ai": "Chat with the local model and watch the agents work.",
+    "/system": "Health of this computer, the models and the backups.",
+}
 MOON = '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/>'
 LOGOUT = '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/>'
 
@@ -158,6 +169,21 @@ html[data-drawer="open"] .side{transform:none;box-shadow:0 0 40px rgba(0,0,0,.35
 html[data-drawer="open"] .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9}
 html[data-drawer="open"] body{overflow:hidden}
 }
+.page-head{padding:18px 20px;margin:0 0 20px;border-radius:14px;border:1px solid var(--line);background:linear-gradient(135deg,var(--accent-soft),var(--surface) 75%)}
+.page-head .page-title{margin:0}
+.page-sub{margin:4px 0 0;color:var(--muted)}
+.tile,.panel,.tablewrap{box-shadow:0 1px 2px rgba(20,16,40,.06)}
+.tile{border-top:3px solid var(--accent-soft);transition:border-color .15s}
+.tile:hover{border-top-color:var(--accent)}
+.side a.on{box-shadow:inset 3px 0 0 var(--accent)}
+tr:hover td{background:var(--accent-soft)}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.chip::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle}
+.btn{transition:border-color .15s,filter .15s}
+.btn:hover{border-color:var(--accent)}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn:active{transform:translateY(1px)}
+.panel.empty{border-style:dashed;padding:28px}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
 """
 
@@ -223,11 +249,11 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <option value="rounded">Rounded</option><option value="serif">Serif headings</option>
 <option value="technical">Technical</option></select></label>
 <form method="post" action="/logout"><input type="hidden" name="csrf" value="__CSRF__"><button type="submit" class="tool-btn" aria-label="Log out" title="Log out">@@LOGOUT@@<span class="lbl">Log out</span></button></form></div></nav>
-<main class="main"><h1 class="page-title">@@TITLE@@</h1>@@BODY@@</main></div>
+<main class="main"><div class="page-head"><h1 class="page-title">@@TITLE@@</h1><p class="page-sub">@@SUB@@</p></div>@@BODY@@</main></div>
 <script>@@TAILJS@@</script></body></html>"""
 
 
-def layout(title, body, active, refresh=False):
+def layout(title, body, active, refresh=False, sub=None):
     links = "".join(
         '<a href="%s"%s aria-label="%s" title="%s">%s<span class="lbl">%s</span></a>'
         % (u, ' class="on" aria-current="page"' if u == active else "", n, n,
@@ -237,6 +263,7 @@ def layout(title, body, active, refresh=False):
             .replace("@@TITLE@@", e(title)).replace("@@ICON@@", ICON)
             .replace("@@HEADJS@@", HEAD_JS).replace("@@CSS@@", CSS)
             .replace("@@HAMB@@", svg(HAMBURGER)).replace("@@MOON@@", svg(MOON))
+            .replace("@@SUB@@", e(SUBS.get(active, "") if sub is None else sub))
             .replace("@@LOGOUT@@", svg(LOGOUT))
             .replace("@@NAV@@", links).replace("@@TAILJS@@", TAIL_JS)
             .replace("@@BODY@@", body))
