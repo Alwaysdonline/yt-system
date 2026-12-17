@@ -116,6 +116,13 @@ def parse_publish_at(text, now=None):
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def uncleared_assets(con, version_id):
+    rows = con.execute(
+        "SELECT l.kind, l.name FROM video_versions v, json_each(v.metadata_json, '$.ledger_ids') j "
+        "JOIN licence_ledger l ON l.id = j.value WHERE v.id=? AND l.cleared=0", (version_id,)).fetchall()
+    return ["%s %s" % (r[0], r[1]) for r in rows]
+
+
 def decide(con, video_id, version_id, decision, note="", confirm="", publish_at="",
            actor="user", data_dir=DATA_DIR, now=None):
     if decision not in ("approved", "rejected", "changes_requested"):
@@ -151,6 +158,12 @@ def decide(con, video_id, version_id, decision, note="", confirm="", publish_at=
             ok, why = verify_version(con, version_id, data_dir)
             if not ok:
                 raise ApprovalError("Cannot approve: %s." % why)
+            is_demo = con.execute("SELECT json_extract(metadata_json, '$.demo') FROM video_versions WHERE id=?",
+                                  (version_id,)).fetchone()[0]
+            bad = uncleared_assets(con, version_id)
+            if bad and not is_demo:
+                raise ApprovalError("Cannot approve: not cleared for publishing: %s. "
+                                    "Verify the licence in the ledger first." % ", ".join(bad))
         con.execute(
             "INSERT INTO approvals(channel_id, video_id, version_id, content_hash, decision, note, method, publish_at) "
             "VALUES(?,?,?,?,?,?,?,?)",
